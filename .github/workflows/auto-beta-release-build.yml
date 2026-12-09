@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   build:
-    if: github.actor != 'dependabot[bot]' &&
+    if: github.repository == 'asterics/Asterics-AAC' && github.actor != 'dependabot[bot]' &&
       ((github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
       contains(fromJSON('["serviceworker", "onlineusers", "remote-debug"]'), github.event.label.name))
     runs-on: ubuntu-latest

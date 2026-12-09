@@ -60,6 +60,18 @@ Also see [Developer documentation (not finished, maybe outdated)](docs/documenta
 4. go to the directory of the cloned project and run `yarn install`
 5. run `npm run start` and open http://localhost:9095
 
+## Run with Docker
+
+Start the app with Docker and the Compose plugin.
+
+```sh
+docker compose up --build -d
+```
+
+Open [http://127.0.0.1:9095/](http://127.0.0.1:9095/). Set `AAC_PORT` in a local `.env` file to select a different port, for example `AAC_PORT=9096` if the development server already uses port 9095. The host binding defaults to `127.0.0.1` and can be set with `AAC_BIND_ADDRESS`.
+
+The container serves the built PWA via Nginx. Local profiles and grids are stored in the browser. The image uses the app's standard production settings for optional cloud sync. When serving it to other devices, use HTTPS to enable service workers. Stop it with `docker compose down`.
+
 ## Npm scripts
 After `yarn install` the following commands are available:
 1. `npm run start` --> starts a webserver serving the Asterics AAC on `http://localhost:9095`, does hot reloading if js-sources change.

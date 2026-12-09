@@ -1,0 +1,10 @@
+services:
+  aac:
+    build: .
+    ports:
+      - "${AAC_BIND_ADDRESS:-127.0.0.1}:${AAC_PORT:-9095}:80"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/"]
+      interval: 10s
+      timeout: 3s
+      retries: 3

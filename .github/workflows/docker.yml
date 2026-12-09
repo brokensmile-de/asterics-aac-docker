@@ -1,0 +1,25 @@
+name: Docker
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and start AAC
+        run: docker compose up --build --wait
+      - name: Check HTTP responses
+        run: |
+          curl --fail --silent --show-error http://127.0.0.1:9095/ | grep -F '<title>Asterics AAC</title>'
+          curl --fail --silent --show-error -o /dev/null http://127.0.0.1:9095/app/build/asterics-aac.bundle.js
+          curl --fail --silent --show-error http://127.0.0.1:9095/serviceWorker.js | grep -F "revision: 'docker-"
+          curl --fail --silent --show-error http://127.0.0.1:9095/serviceWorkerCachePaths.js | grep -oF 'app/build/asterics-aac.bundle.js'
+      - name: Stop AAC
+        if: always()
+        run: docker compose down
