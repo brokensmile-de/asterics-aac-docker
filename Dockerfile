@@ -1,7 +1,7 @@
 FROM node:22-bookworm AS upstream
 
-# Official release-2026-11-05-14.54/+0100
-ARG ASTERICS_RELEASE_COMMIT=8a141eb029c6509d3ad2af5eee16df065640dc49
+# Official master snapshot from 2026-12-07.
+ARG ASTERICS_RELEASE_COMMIT=f4da8626a790e099442f04c7896627b3a2655032
 ADD https://codeload.github.com/asterics/Asterics-AAC/tar.gz/${ASTERICS_RELEASE_COMMIT} /tmp/asterics-aac.tar.gz
 WORKDIR /app
 RUN tar -xzf /tmp/asterics-aac.tar.gz --strip-components=1 \
