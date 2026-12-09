@@ -1,0 +1,16 @@
+:80 {
+    root * /site/current
+    encode zstd gzip
+
+    @entrypoints path / /index.html /serviceWorker.js /serviceWorkerCachePaths.js
+    header @entrypoints Cache-Control "no-cache"
+
+    @accountApi path /auth/* /user/validate-username/* /db/*
+    handle @accountApi {
+        reverse_proxy auth:3000
+    }
+
+    handle {
+        file_server
+    }
+}

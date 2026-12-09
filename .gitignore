@@ -1,4 +1,7 @@
 .env
+/.env.*
+/couchdb-data/
+/aac/
 .gradle/
 *.iml
 *.log

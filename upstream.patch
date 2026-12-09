@@ -1,0 +1,1220 @@
+diff --git a/index.html b/index.html
+index 83a4bc2..986ed04 100644
+--- a/index.html
++++ b/index.html
+@@ -67,7 +67,6 @@
+                         </button></a>
+                     </li>
+                     <li class="hide-mobile"><a tabindex="6" href="#register" :aria-label="$t('addOnlineUser')"><button tabindex="-1"><i class="fas fa-2x fa-user-plus"></i><span class="hide-mobile">{{ $t('addOnlineUser') }}</span></button></a></li>
+-                    <li class="hide-mobile"><a tabindex="7" href="#add" :aria-label="$t('addOfflineUser')"><button tabindex="-1"><i class="fas fa-2x fa-user-plus"></i><span>{{ $t('addOfflineUser') }}</span></button></a></li>
+                 </ul>
+ 
+                 <br class="hide-mobile" aria-hidden="true"/>
+diff --git a/serviceWorker.js b/serviceWorker.js
+index 05edd1b..ea3ae09 100644
+--- a/serviceWorker.js
++++ b/serviceWorker.js
+@@ -37,7 +37,7 @@ if (self.URLS_TO_CACHE && self.URLS_TO_CACHE.length > 0) {
+     // Since we don't have a build tool generating hashes use the version constant
+     const precacheManifest = self.URLS_TO_CACHE.map(url => ({
+         url: url,
+-        revision: 'release-2026-11-05-14.54/+0100'
++        revision: '#ASTERICS_GRID_VERSION#'
+     }));
+ 
+     workbox.precaching.precacheAndRoute(precacheManifest);
+@@ -165,6 +165,7 @@ async function processCacheBatch(items, event) {
+ 
+ async function cacheOneItem(item, event) {
+     try {
++        if (isAccountApi(new URL(item.url))) return;
+         let response;
+         if (item.type === constants.SW_CACHE_TYPE_IMG) {
+             response = await dynamicImageHandler({
+@@ -214,9 +215,13 @@ function shouldCacheStaleWhileRevalidate(url, request) {
+     return url.href.startsWith('https://asterics.github.io/Asterics-AAC-Data');
+ }
+ 
++function isAccountApi(url) {
++    return url.origin === self.location.origin && /^\/(?:auth|user|db)(?:\/|$)/.test(url.pathname);
++}
++
+ function shouldCacheNormal(url, request) {
+     let isOwnHost = url.hostname === self.location.hostname;
+-    return isOwnHost && !shouldCacheImage(url, request) && !shouldCacheStaleWhileRevalidate(url);
++    return isOwnHost && !isAccountApi(url) && !shouldCacheImage(url, request) && !shouldCacheStaleWhileRevalidate(url);
+ }
+ 
+ function sendToClients(msg) {
+diff --git a/src/js/mainScript.js b/src/js/mainScript.js
+index 50588ef..5abf967 100644
+--- a/src/js/mainScript.js
++++ b/src/js/mainScript.js
+@@ -7,82 +7,30 @@ import { MainVue } from './vue/mainVue';
+ import './../css/gridlist.css';
+ import './../css/jquery.contextMenu.css';
+ import './../css/holy-grail.css';
+-import { loginService } from './service/loginService';
+-import { urlParamService } from './service/urlParamService';
+ import { constants } from './util/constants';
+-import { modelUtil } from './util/modelUtil';
+ import { keyboardShortcuts } from './service/keyboardShortcuts';
+ import { printService } from './service/printService';
+ import { notificationService } from './service/notificationService.js';
+-import { dataService } from './service/data/dataService';
+-import { consoleReService } from './service/consoleReService';
+ 
+ let SERVICE_WORKER_UPDATE_CHECK_INTERVAL = 1000 * 60 * 15; // 15 Minutes
+ 
+ async function init() {
+-    let promises = [];
+     //timingLogger.initLogging();
+     log.setLevel(log.levels.INFO);
+     log.info(
+         'Asterics AAC, release version: https://github.com/asterics/Asterics-AAC/releases/tag/' +
+             constants.CURRENT_VERSION
+     );
+-    consoleReService.init();
+     checkAppVersion();
+     initServiceWorker();
+-    initMatomoAnalytics();
+     printService.initPrintHandlers();
+     VuePluginManager.init();
+     keyboardShortcuts.init();
+     notificationService.init();
+     await MainVue.init();
+-    let lastActiveUser = localStorageService.getLastActiveUser();
+-    let autologinUser = localStorageService.getAutologinUser();
+-
+-    let gridsetFilename = urlParamService.getParam(urlParamService.params.PARAM_USE_GRIDSET_FILENAME)
+-    if (gridsetFilename) {
+-        urlParamService.removeParam(urlParamService.params.PARAM_USE_GRIDSET_FILENAME);
+-        let autoUserSettings = localStorageService.getAutoImportedUserSettings();
+-        let matchingUserConfig = autoUserSettings.find(settings => settings.originGridsetFilename === gridsetFilename);
+-        if (matchingUserConfig) {
+-            autologinUser = matchingUserConfig.username;
+-        } else {
+-            let emptyAutoUser = autoUserSettings.find(settings => settings.isEmpty) || {};
+-            let newUsername = emptyAutoUser.username || localStorageService.getNextAutoUserName();
+-            if (!emptyAutoUser.username) {
+-                await loginService.registerOffline(newUsername, newUsername);
+-            } else {
+-                await loginService.loginStoredUser(newUsername, true)
+-            }
+-            await dataService.importBackupDefaultFile(gridsetFilename);
+-            autologinUser = newUsername;
+-        }
+-    }
+-
+-    if (!modelUtil.hasValidMajorModelVersion(autologinUser)) {
+-        log.info(
+-            `data model version of user "${autologinUser}" is newer than version of running Asterics AAC -> prevent autologin.`
+-        );
+-        autologinUser = null;
+-        localStorageService.setAutologinUser('');
+-    }
+-    log.info('autologin user: ' + autologinUser);
+-    if (urlParamService.isDemoMode()) {
+-        promises.push(loginService.registerOffline(constants.LOCAL_DEMO_USERNAME, constants.LOCAL_DEMO_USERNAME));
+-        localStorageService.setAutologinUser('');
+-    } else {
+-        promises.push(loginService.loginStoredUser(autologinUser, true));
++    if (!Router.isInitialized()) {
++        Router.init('#injectView', location.hash || '#login');
+     }
+-    Promise.all(promises)
+-        .finally(() => {
+-            let toMain = autologinUser || urlParamService.isDemoMode();
+-            let toLogin = lastActiveUser || localStorageService.getSavedUsers().length > 0;
+-            localStorageService.setLastActiveUser(autologinUser || lastActiveUser || '');
+-            let initHash = location.hash || (toMain ? '#main' : toLogin ? '#login' : '#welcome');
+-            if (!Router.isInitialized()) {
+-                Router.init('#injectView', initHash);
+-            }
+-        });
+ }
+ init();
+ 
+@@ -158,29 +106,3 @@ function checkAppVersion() {
+     }
+     localStorageService.setCurrentAppVersion(constants.CURRENT_VERSION);
+ }
+-
+-function initMatomoAnalytics() {
+-    if (!constants.IS_ENVIRONMENT_PROD) {
+-        log.warn('Not doing analytics because on development environment.');
+-        return;
+-    }
+-
+-    var _paq = (window._paq = window._paq || []);
+-    /* tracker methods like "setCustomDimension" should be called before "trackPageView" */
+-    _paq.push(['setDoNotTrack', true]);
+-    _paq.push(['disableCookies']);
+-    _paq.push(['trackPageView']);
+-    _paq.push(['enableLinkTracking']);
+-    (function () {
+-        var u = '//analytics.wbt.wien/';
+-        _paq.push(['setTrackerUrl', u + 'matomo.php']);
+-        _paq.push(['setSiteId', '5']);
+-        var d = document,
+-            g = d.createElement('script'),
+-            s = d.getElementsByTagName('script')[0];
+-        g.type = 'text/javascript';
+-        g.async = true;
+-        g.src = u + 'matomo.js';
+-        s.parentNode.insertBefore(g, s);
+-    })();
+-}
+diff --git a/src/js/router.js b/src/js/router.js
+index c3cc322..3874fdd 100644
+--- a/src/js/router.js
++++ b/src/js/router.js
+@@ -10,19 +10,16 @@ import GridEditView from '../vue-components/views/gridEditView.vue';
+ import GridView from '../vue-components/views/gridView.vue';
+ import LoginView from '../vue-components/views/loginView.vue';
+ import RegisterView from '../vue-components/views/registerView.vue';
+-import AddOfflineView from '../vue-components/views/addOfflineView.vue';
+-import WelcomeView from '../vue-components/views/welcomeView.vue';
+ import AboutView from '../vue-components/views/aboutView.vue';
+ import DictionariesView from '../vue-components/views/dictionariesView.vue';
+ import SettingsView from '../vue-components/views/settingsView.vue';
+ import { databaseService } from './service/data/databaseService';
+-import { localStorageService } from './service/data/localStorageService';
+ import { MainVue } from './vue/mainVue';
+ import HelpView from '../vue-components/views/helpView.vue';
+ import { constants } from './util/constants.js';
+ import { urlParamService } from './service/urlParamService';
+ 
+-let NO_DB_VIEWS = ['#login', '#register', '#welcome', '#add', '#about', '#help', '#outdated'];
++let NO_DB_VIEWS = ['#login', '#register', '#about', '#help', '#outdated'];
+ 
+ let Router = {};
+ let navigoInstance = null;
+@@ -100,12 +97,10 @@ Router.init = function (injectIdParam, initialHash) {
+             loadVueView(RegisterView);
+         },
+         add: function () {
+-            helpService.setHelpLocation('06_users', '#offline-users');
+-            loadVueView(AddOfflineView);
++            Router.toLogin();
+         },
+         welcome: function () {
+-            helpService.setHelpLocationIndex();
+-            loadVueView(WelcomeView);
++            Router.toLogin();
+         },
+         about: function () {
+             helpService.setHelpLocationIndex();
+@@ -203,10 +198,6 @@ Router.toRegister = function () {
+     Router.to('#register');
+ };
+ 
+-Router.toAddOffline = function () {
+-    Router.to('#add');
+-};
+-
+ Router.toAbout = function () {
+     Router.to('#about');
+ };
+@@ -302,9 +293,7 @@ Router.toLastGrid = function () {
+ function getValidHash() {
+     let hashToUse = location.hash;
+     if (!databaseService.getCurrentUsedDatabase()) {
+-        let toLogin = localStorageService.getLastActiveUser() || localStorageService.getSavedUsers().length > 0;
+-        hashToUse = NO_DB_VIEWS.includes(hashToUse) ? hashToUse : null;
+-        hashToUse = hashToUse || (toLogin ? '#login' : '#welcome');
++        hashToUse = NO_DB_VIEWS.includes(hashToUse) ? hashToUse : '#login';
+     }
+     return hashToUse;
+ }
+diff --git a/src/js/service/data/databaseService.js b/src/js/service/data/databaseService.js
+index 3ae3c5e..e0f8374 100644
+--- a/src/js/service/data/databaseService.js
++++ b/src/js/service/data/databaseService.js
+@@ -224,7 +224,7 @@ databaseService.removeObject = async function (id) {
+ databaseService.initForUser = function (username, hashedUserPassword, userDatabaseURL, onlyRemote) {
+     let shouldSync = (userDatabaseURL && !onlyRemote) || false;
+     let userAlreadyOpened = pouchDbService.getOpenedDatabaseName() === username;
+-    let isLocalUser = localStorageService.getSavedLocalUsers().indexOf(username) !== -1;
++    let isLocalUser = !userDatabaseURL && localStorageService.getSavedLocalUsers().includes(username);
+     if (userAlreadyOpened && shouldSync === pouchDbService.isSyncEnabled()) {
+         return Promise.resolve();
+     }
+@@ -251,7 +251,7 @@ databaseService.initForUser = function (username, hashedUserPassword, userDataba
+  */
+ databaseService.registerForUser = function (username, hashedUserPassword, userDatabaseURL, onlyRemote) {
+     let shouldSync = userDatabaseURL && !onlyRemote;
+-    let isLocalUser = localStorageService.getSavedLocalUsers().indexOf(username) !== -1;
++    let isLocalUser = !userDatabaseURL && localStorageService.getSavedLocalUsers().includes(username);
+     if (pouchDbService.getOpenedDatabaseName() === username && shouldSync === pouchDbService.isSyncEnabled()) {
+         return Promise.resolve();
+     }
+diff --git a/src/js/service/data/pouchDbAdapter.js b/src/js/service/data/pouchDbAdapter.js
+index 08066f1..c706e22 100644
+--- a/src/js/service/data/pouchDbAdapter.js
++++ b/src/js/service/data/pouchDbAdapter.js
+@@ -239,7 +239,7 @@ function PouchDbAdapter(databaseName, remoteCouchDbAddress, onlyRemote, justCrea
+     function openDbInternal(dbNameOrAddress, isOnlineDb) {
+         let dbHandler = new PouchDB(dbNameOrAddress, { auto_compaction: true });
+         return dbHandler.info().then(function (info) {
+-            log.debug(dbNameOrAddress + ' info:');
++            log.debug(isOnlineDb ? 'Online database opened.' : dbNameOrAddress + ' info:');
+             log.debug(info);
+             return Promise.resolve(dbHandler);
+         });
+diff --git a/src/js/service/keyboardShortcuts.js b/src/js/service/keyboardShortcuts.js
+index ca00517..54ac706 100644
+--- a/src/js/service/keyboardShortcuts.js
++++ b/src/js/service/keyboardShortcuts.js
+@@ -1,7 +1,4 @@
+ import { inputEventHandler } from '../input/inputEventHandler';
+-import { localStorageService } from './data/localStorageService';
+-import { dataService } from './data/dataService';
+-import { loginService } from './loginService';
+ import { Router } from '../router.js';
+ import {MainVue} from "../vue/mainVue.js";
+ import { util } from '../util/util';
+@@ -17,16 +14,6 @@ let lastTyped = '';
+ keyboardShortcuts.init = function () {
+     inputEventHandler.global.onAnyKey(async (keycode, code, event) => {
+         const ctrlOrMeta = constants.IS_MAC ? event.metaKey : event.ctrlKey;
+-        if (ctrlOrMeta && event.shiftKey && keycode === 39) {
+-            // Ctrl + Shift + Arrow Right
+-            let users = localStorageService.getSavedUsers();
+-            let currentUser = dataService.getCurrentUser();
+-            let index = users.indexOf(currentUser);
+-            index = index + 1 < users.length ? index + 1 : 0;
+-            let newUser = users[index];
+-            log.info('changing user via keyboard shortcut to: ' + newUser);
+-            loginService.loginStoredUser(newUser);
+-        }
+         if (ctrlOrMeta && keycode === 8) {
+             // Ctrl + Backspace
+             Router.toLastGrid();
+diff --git a/src/js/service/loginService.js b/src/js/service/loginService.js
+index 80f51ed..c545152 100644
+--- a/src/js/service/loginService.js
++++ b/src/js/service/loginService.js
+@@ -11,7 +11,6 @@ import {util} from "../util/util.js";
+ 
+ let loginService = {};
+ 
+-let DELETE_USER_DEFAULT_PASSWORD = 'delete_my_user';
+ loginService.DELETE_SUCCESS = "DELETE_SUCCESS";
+ loginService.DELETE_FAILED_GENERAL = "DELETE_FAILED_GENERAL";
+ loginService.DELETE_FAILED_WRONG_PASSWORD = "DELETE_FAILED_WRONG_PASSWORD";
+@@ -22,13 +21,9 @@ let _tryUser = null;
+ let _autoRetryHandler;
+ let _retryCount = 0;
+ let _lastParamUser = null;
+-let _loginInProgress = false;
+ 
+ let _lastParamHashedPw = null;
+-let _lastParamSaveUser = null;
+-let _serverUrl = (constants.IS_ENVIRONMENT_PROD || constants.FORCE_CONNECT_DB)
+-    ? 'https://login1.couchdb.asterics-foundation.org'
+-    : `http://${location.hostname}:3000`;
++const _serverUrl = window.location.origin;
+ loginService.ERROR_CODE_UNAUTHORIZED = 'ERROR_CODE_UNAUTHORIZED';
+ 
+ loginService.ERROR_CODE_LOCKED = 'ERROR_CODE_LOCKED';
+@@ -55,168 +50,46 @@ loginService.getLoggedInUserDatabase = function () {
+     return _loginInfo.userDBs[keys[0]];
+ };
+ 
+-/**
+- * logs in into remote couchdb (superlogin) and initializes local user database
+- * @param plainPassword plain user password as typed in in password field
+- *
+- * @see loginService.loginHashedPassword() for other details.
+- */
+-loginService.loginPlainPassword = function (user, plainPassword, saveUser) {
+-    _tryUser = user;
+-    let hashedPassword = encryptionService.getUserPasswordHash(plainPassword);
+-    return loginService.loginHashedPassword(user, hashedPassword, saveUser);
+-};
+-
+-/**
+- * logs in into remote couchdb (superlogin) and initializes local user database
+- * @param user
+- * @param hashedPassword
+- * @param saveUser if true, the user and password is saved to local storage
+- * @return {Promise} resolves with value
+- *              true ... if user successfully logged in online and local database successfully initialized.
+- *              false ... if online login failed, but database is locally synced and initialization of offline database was successful
+- *         Promise rejects with loginService.ERROR_CODE_* if online login failed and database is not locally synced.
+- */
+-loginService.loginHashedPassword = function (user, hashedPassword, saveUser) {
+-    _tryUser = user;
+-    return loginHashedPasswordInternal(user, hashedPassword, saveUser);
+-};
+-
+-/**
+- * logs in a user that is stored in HTML5 local storage
+- * @param user the username to log in
+- * @param dontRoute skip routing to main after successful login
+- * @return {Promise<never>|Promise<unknown>|Promise<void>}
+- */
+-loginService.loginStoredUser = function (user, dontRoute) {
+-    if (!user) {
+-        return Promise.resolve();
+-    }
+-    if (_loginInProgress) {
+-        log.warn('login currently in progress - aborting...');
+-        return Promise.reject();
+-    }
+-    _tryUser = user;
+-    _loginInProgress = true;
+-    let savedOnlineUsers = localStorageService.getSavedOnlineUsers();
+-    let savedLocalUsers = localStorageService.getSavedLocalUsers();
+-    let promise = new Promise((resolve, reject) => {
+-        if (loginService.getLoggedInUsername() === user) {
+-            return resolve();
+-        } else {
+-            loginService.logout();
+-        }
+-
+-        if (savedOnlineUsers.includes(user) && localStorageService.isDatabaseSynced(user)) {
+-            let password = localStorageService.getUserSettings(user).password;
+-            localStorageService.setAutologinUser(user);
+-            databaseService.initForUser(user, password).then(() => {
+-                loginService.loginHashedPassword(user, password, true);
+-                resolve();
+-            });
+-        } else if (savedOnlineUsers.includes(user)) {
+-            log.info("waiting for successful login because user wasn't completely synced before...");
+-            let password = localStorageService.getUserSettings(user).password;
+-            loginService
+-                .loginHashedPassword(user, password, true)
+-                .then(() => {
+-                    resolve();
+-                })
+-                .catch((reason) => {
+-                    log.warn("online login failed!", reason);
+-                    reject(reason);
+-                });
+-        } else if (savedLocalUsers.includes(user)) {
+-            localStorageService.setAutologinUser(user);
+-            databaseService.initForUser(user, user).then(() => {
+-                resolve();
+-            });
+-        }
+-    });
+-    promise.then(() => {
+-        if (!dontRoute) {
+-            Router.toMain();
+-        }
+-    });
+-    promise.finally(() => {
+-        _loginInProgress = false;
+-    });
+-    return promise;
++loginService.loginPlainPassword = async function (user, plainPassword) {
++    await loginService.logout();
++    _tryUser = user.trim();
++    const password = encryptionService.getUserPasswordHash(plainPassword);
++    return loginHashedPasswordInternal(_tryUser, password);
+ };
+ 
+ /**
+  * logs out a logged in user from remote superlogin
+  */
+-loginService.logout = function () {
++loginService.logout = async function () {
+     log.debug('logging out user: ' + _loggedInUser);
+     $(document).trigger(constants.EVENT_USER_CHANGING);
+     loginService.stopAutoRetryLogin();
+     webradioService.stop();
+     MainVue.clearTooltip();
+     databaseService.closeCurrentDatabase();
+-    if (_loggedInUser) {
+-        superlogin.logout(_loggedInUser);
+-    }
+     _loggedInUser = null;
+     _loginInfo = null;
++    _tryUser = null;
++    _lastParamUser = null;
++    _lastParamHashedPw = null;
++    if (superlogin.getSession()) {
++        await superlogin.logout().catch(() => {});
++    }
+ };
+ 
+-/**
+- * registers with remote couchdb (superlogin), and logs in after successful registration.
+- * Does not initialize local database, so use databaseService.initForUser() after successful registration.
+- *
+- * @param user username as chosen by user
+- * @param plainPassword plain password as typed in by user
+- * @param saveUser if true, the user and password is saved to local storage and database is synchronized locally,
+- *        otherwise a registration with one-time login is performed, where only the online database is used
+- * @return {Promise} resolves if online registration, login and (optional) initialization of local database successful.
+- *          Promise rejects if registration, login or (optional) initialization of database failed.
+- *
+- */
+-loginService.register = function (user, plainPassword, saveUser = true) {
+-    _tryUser = user;
+-    loginService.stopAutoRetryLogin();
++loginService.register = async function (user, plainPassword) {
++    await loginService.logout();
+     user = user.trim();
+-    let password = encryptionService.getUserPasswordHash(plainPassword);
+-    log.debug('password hash: ' + password);
+-    return superlogin
+-        .register({
+-            username: user,
+-            email: new Date().getTime() + '.' + Math.random() + '@norealmail.org',
+-            password: password,
+-            confirmPassword: password
+-        })
+-        .then(async () => {
+-            await util.sleep(500);
+-            return loginInternal(user, password, saveUser);
+-        })
+-        .then(() => {
+-            log.info('registration successful!');
+-            return databaseService.registerForUser(
+-                _loggedInUser,
+-                password,
+-                loginService.getLoggedInUserDatabase(),
+-                !saveUser
+-            );
+-        })
+-        .catch((reason) => {
+-            log.info('registration failed!');
+-            log.info(reason);
+-            return Promise.reject(reason);
+-        });
+-};
+-
+-/**
+- * locally registers/creates a new username by user/password
+- * @param username
+- * @param hashedUserPassword
+- * @return {*}
+- */
+-loginService.registerOffline = function (username, hashedUserPassword) {
+-    loginService.logout();
+-    localStorageService.saveUserPassword(username, '');
+-    localStorageService.setAutologinUser(username);
+-    return databaseService.registerForUser(username, hashedUserPassword);
++    _tryUser = user;
++    const password = encryptionService.getUserPasswordHash(plainPassword);
++    try {
++        const info = await superlogin.register({ username: user, password, confirmPassword: password });
++        acceptSession(user, password, info);
++        await databaseService.registerForUser(user, password, loginService.getLoggedInUserDatabase(), true);
++    } catch (error) {
++        await loginService.logout();
++        throw error;
++    }
+ };
+ 
+ /**
+@@ -230,10 +103,6 @@ loginService.validateUsername = function (username) {
+             resolve(constants.VALIDATION_ERROR_REGEX);
+             return;
+         }
+-        if (localStorageService.isSavedLocalUser(username) || username === constants.LOCAL_DEMO_USERNAME) {
+-            resolve(constants.VALIDATION_ERROR_EXISTING);
+-            return;
+-        }
+         fetch(`${_serverUrl}/user/validate-username/${username}`)
+             .then(async (response) => {
+                 let valid = await response.json();
+@@ -262,8 +131,8 @@ loginService.deleteOnlineUser = async function(user = '', password) {
+         log.warn("couldn't delete user - not logged in with the user to delete:", user)
+         return loginService.DELETE_FAILED_GENERAL;
+     }
+-    let hashedUserPassword = localStorageService.getUserSettings(user).password;
+-    if (password !== DELETE_USER_DEFAULT_PASSWORD && encryptionService.getUserPasswordHash(password) !== hashedUserPassword) {
++    let hashedUserPassword = _lastParamHashedPw;
++    if (encryptionService.getUserPasswordHash(password) !== hashedUserPassword) {
+         return loginService.DELETE_FAILED_WRONG_PASSWORD;
+     }
+     try {
+@@ -292,64 +161,34 @@ loginService.deleteOnlineUser = async function(user = '', password) {
+     return loginService.DELETE_FAILED_GENERAL;
+ }
+ 
+-function loginInternal(user, hashedPassword, saveUser) {
+-    if (_tryUser !== user) {
+-        return Promise.reject(); //call from autologin that is outdated
++async function loginInternal(user, hashedPassword) {
++    if (_tryUser !== user) throw new Error('Login superseded');
++    const info = await superlogin.login({ username: user, password: hashedPassword });
++    acceptSession(user, hashedPassword, info);
++}
++
++function acceptSession(user, hashedPassword, info) {
++    const database = Object.values(info.userDBs || {})[0];
++    const url = database && new URL(database);
++    if (!url || url.origin !== window.location.origin || !url.pathname.startsWith('/db/')) {
++        throw new Error('Unexpected database URL');
+     }
++    _loginInfo = info;
++    _loggedInUser = user;
+     _lastParamUser = user;
+     _lastParamHashedPw = hashedPassword;
+-    _lastParamSaveUser = saveUser;
+-    user = user.trim();
+-    return superlogin
+-        .login({
+-            username: user,
+-            password: hashedPassword
+-        })
+-        .then((info) => {
+-            log.info('login success!');
+-            loginService.stopAutoRetryLogin();
+-            _loginInfo = info;
+-            _loggedInUser = user;
+-            localStorageService.setLastActiveUser(user);
+-            localStorageService.setAutologinUser(saveUser ? user : '');
+-            if (saveUser) {
+-                localStorageService.saveUserPassword(user, hashedPassword);
+-            }
+-            return Promise.resolve();
+-        });
++    localStorageService.setLastActiveUser(user);
+ }
+ 
+-function loginHashedPasswordInternal(user, hashedPassword, saveUser) {
+-    return loginInternal(user, hashedPassword, saveUser).then(
+-        () => {
+-            _retryCount = 0;
+-            return databaseService
+-                .initForUser(user, hashedPassword, loginService.getLoggedInUserDatabase(), !saveUser)
+-                .then(() => {
+-                    return Promise.resolve(true);
+-                });
+-        },
+-        (reason) => {
+-            if (_tryUser !== user) {
+-                return Promise.reject(); //call from autologin that is outdated
+-            }
+-            log.info('online login failed!');
+-            log.debug(reason);
+-            if (localStorageService.isDatabaseSynced(user)) {
+-                log.info('using offline local database...');
+-                localStorageService.setLastActiveUser(user);
+-                localStorageService.setAutologinUser(saveUser ? user : '');
+-                if (reasonToErrorCode(reason) !== loginService.ERROR_CODE_UNAUTHORIZED) {
+-                    autoRetryLogin(user, hashedPassword, saveUser);
+-                }
+-                return databaseService.initForUser(user, hashedPassword).then(() => {
+-                    return Promise.resolve(false);
+-                });
+-            } else {
+-                return Promise.reject(reasonToErrorCode(reason));
+-            }
+-        }
+-    );
++async function loginHashedPasswordInternal(user, hashedPassword) {
++    try {
++        await loginInternal(user, hashedPassword);
++        _retryCount = 0;
++        await databaseService.initForUser(user, hashedPassword, loginService.getLoggedInUserDatabase(), true);
++    } catch (reason) {
++        await loginService.logout();
++        throw reasonToErrorCode(reason);
++    }
+ }
+ 
+ function reasonToErrorCode(reason) {
+@@ -370,14 +209,14 @@ function reasonToErrorCode(reason) {
+     }
+ }
+ 
+-function autoRetryLogin(user, hashedPassword, saveUser) {
++function autoRetryLogin(user, hashedPassword) {
+     loginService.stopAutoRetryLogin();
+     _retryCount++;
+     let waitTimeSeconds = Math.min(5 + (2 * _retryCount * _retryCount), 30 * 60); // exponentially rising waiting time, max. 30 minutes about at attempt 30
+     waitTimeSeconds = Math.round(waitTimeSeconds * util.getRandom(1, 1.5));
+     _autoRetryHandler = setTimeout(function () {
+         log.info(`auto-retry for online login user ${user} (attempt ${_retryCount}, waited for ${waitTimeSeconds}s)`);
+-        loginHashedPasswordInternal(user, hashedPassword, saveUser);
++        loginHashedPasswordInternal(user, hashedPassword).catch(() => Router.toLogin());
+     }, waitTimeSeconds * 1000);
+ }
+ 
+@@ -396,7 +235,7 @@ function getConfig() {
+         // Set this to true if you do not want the URL bar host automatically added to the list
+         noDefaultEndpoint: false,
+         // Where to save your session token: localStorage ('local') or sessionStorage ('session'), default: 'local'
+-        storage: 'local',
++        storage: 'session',
+         // The authentication providers that are supported by your SuperLogin host
+         //providers: ['facebook', 'twitter'],
+         // Sets when to check if the session is expired during the setup.
+@@ -410,7 +249,7 @@ function getConfig() {
+         // The number of milliseconds before a request times out
+         // If the request takes longer than `timeout`, the request will be aborted.
+         // Default is 0, meaning it won't timeout.
+-        timeout: 0
++        timeout: 15000
+     };
+ }
+ 
+@@ -418,7 +257,7 @@ function init() {
+     $(document).on(constants.EVENT_DB_CONNECTION_LOST, function (e) {
+         log.info('connection lost! auto-retrying login after 10 seconds...');
+         if (_lastParamUser && _lastParamHashedPw) {
+-            autoRetryLogin(_lastParamUser, _lastParamHashedPw, _lastParamSaveUser);
++            autoRetryLogin(_lastParamUser, _lastParamHashedPw);
+         }
+     });
+ 
+diff --git a/src/js/vue/mainVue.js b/src/js/vue/mainVue.js
+index ef4343f..f8ef4c2 100644
+--- a/src/js/vue/mainVue.js
++++ b/src/js/vue/mainVue.js
+@@ -283,11 +283,9 @@ MainVue.init = function () {
+ 
+ function setupContextMenu() {
+     let CONTEXT_ADD_ONLINE = 'CONTEXT_ADD_ONLINE';
+-    let CONTEXT_ADD_OFFLINE = 'CONTEXT_ADD_OFFLINE';
+     let CONTEXT_ABOUT = 'CONTEXT_ABOUT';
+     let menuItems = {
+         CONTEXT_ADD_ONLINE: { name: i18nService.t('addOnlineUser'), icon: 'fas fa-user-plus' },
+-        CONTEXT_ADD_OFFLINE: { name: i18nService.t('addOfflineUser'), icon: 'fas fa-user-plus' },
+         CONTEXT_ABOUT: { name: i18nService.t('aboutAstericsGrid'), icon: 'fas fa-info-circle' }
+     };
+     $.contextMenu({
+@@ -305,9 +303,6 @@ function setupContextMenu() {
+             case CONTEXT_ADD_ONLINE:
+                 Router.toRegister();
+                 break;
+-            case CONTEXT_ADD_OFFLINE:
+-                Router.toAddOffline();
+-                break;
+             case CONTEXT_ABOUT:
+                 Router.toAbout();
+                 break;
+diff --git a/src/vue-components/views/loginView.vue b/src/vue-components/views/loginView.vue
+index f43309a..f5dd437 100644
+--- a/src/vue-components/views/loginView.vue
++++ b/src/vue-components/views/loginView.vue
+@@ -1,326 +1,115 @@
+ <template>
+     <div class="overflow-content">
+         <header-icon full-header="true"></header-icon>
+-        <div class="srow content spaced" @keyup.enter="loginPlain(user, password)">
+-            <h2><span class="show-mobile">Asterics AAC - </span><span>{{ $t('login') }}</span></h2>
+-            <div class="eleven columns offset-by-one">
+-                <div v-show="allUsersList.length > 0">
+-                    <div class="srow">
+-                        <div class="eleven columns">
+-                            <div class="srow saved-user" v-for="username in allUsersList" style="margin-bottom: 0">
+-                                <div :class="username === activeUser ? 'loggedIn' : ''">
+-                                    <div class="four columns" style="margin-bottom: 0.5em">
+-                                    <span style="margin-right: 0.6em">
+-                                        <span class="fa-stack" v-if="savedLocalUsers.includes(username)" :title="'LABEL_USER_LOCAL' | translate">
+-                                            <i class="fas fa-user fa-2x" ></i>
+-                                        </span>
+-                                        <span class="fa-stack" v-if="savedOnlineUsers.includes(username)" :title="'LABEL_USER_CLOUD' | translate">
+-                                            <i class="fas fa-user fa-stack-2x"></i>
+-                                            <i class="fas fa-cloud fa-1x" style="position: absolute; top: 20px; left: 20px; color: dodgerblue"></i>
+-                                        </span>
+-                                        <span class="fa-stack" v-if="!savedOnlineUsers.includes(username) && !savedLocalUsers.includes(username)" :title="'LABEL_USER_ONLINE' | translate">
+-                                            <i class="fas fa-user fa-stack-2x"></i>
+-                                            <i class="fas fa-globe fa-1x" style="position: absolute; top: 20px; left: 20px; color: dodgerblue"></i>
+-                                        </span>
+-                                    </span>
+-                                        <strong >{{username}}</strong>
+-                                        <em v-show="username === activeUser">{{ $t('activeBracket') }}</em>
+-                                    </div>
+-                                    <button class="four columns" @click="loginStored(username)" v-show="hasValidMajorModelVersion(username)">
+-                                        <span>{{ $t('open') }}</span>
+-                                        <i class="fas fa-sign-in-alt" v-show="loginTryUser !== username"></i>
+-                                        <i class="fas fa-spinner fa-spin" v-show="loginSuccess == undefined && loginTryUser === username"></i>
+-                                        <i style="color: red" class="fas fa-times" v-show="loginSuccess == false && loginTryUser === username"/>
+-                                        <i style="color: green" class="fas fa-check" v-show="loginSuccess == true && loginTryUser === username"/>
+-                                    </button>
+-                                    <button class="four columns" @click="removeStoredUser(username)" v-show="hasValidMajorModelVersion(username)">
+-                                        <span v-show="!savedLocalUsers.includes(username)">
+-                                            <span>{{ $t('logout') }}</span> <i class="fas fa-user-times"></i>
+-                                        </span>
+-                                            <span v-show="savedLocalUsers.includes(username)">
+-                                            <span>{{ $t('delete') }}</span> <i class="fas fa-trash"></i>
+-                                        </span>
+-                                    </button>
+-                                    <div class="eight columns" v-show="!hasValidMajorModelVersion(username)">
+-                                        <div>
+-                                            <i class="fas fa-exclamation-triangle"></i> <span>{{ $t('incompatibleDataModelVersion') }}</span>
+-                                        </div>
+-                                        <div>
+-                                            <i18n path="changeToLatestToOpen" tag="span">
+-                                                <template v-slot:latestLink>
+-                                                    <a href="https://grid.asterics.eu/latest/#login">grid.asterics.eu/latest</a>
+-                                                </template>
+-                                            </i18n>
+-                                        </div>
+-                                    </div>
+-                                </div>
+-                            </div>
+-                        </div>
+-                    </div>
+-                    <div class="srow">
+-                        <form autocomplete="on" class="eleven columns saved-user" onsubmit="event.preventDefault()">
+-                            <div class="srow">
+-                                <strong>{{ $t('loginWithOtherUser') }}</strong>
+-                            </div>
+-                            <div class="srow">
+-                                <label for="inputUser" class="two columns"><span>{{ $t('username') }}</span></label>
+-                                <input type="text" name="username" v-model="user" id="inputUser" class="four columns" autocomplete="username"/>
+-                                <button type="button" v-if="savedUsers.includes(user) && hasValidMajorModelVersion(user)" class="four columns" @click="loginStored(user)">
+-                                    <span>{{ $t('open') }}</span> <i class="fas fa-sign-in-alt"></i>
+-                                </button>
+-                            </div>
+-                            <div class="srow" v-show="!savedUsers.includes(user)">
+-                                <label for="inputPassword" class="two columns"><span>{{ $t('password') }}</span></label>
+-                                <input type="password" v-model="password" id="inputPassword" class="four columns" autocomplete="current-password"/>
+-                            </div>
+-                            <div class="srow" v-show="!savedUsers.includes(user)">
+-                                <div class="four columns offset-by-two" style="margin-bottom: 1.0em">
+-                                    <input type="checkbox" checked v-model="remember" id="inputRemember"/>
+-                                    <label for="inputRemember"><span>{{ $t('rememberThisUserAndMakeItAvailableForOfflineUse') }}</span></label>
+-                                </div>
+-                                <button type="button" @click="loginPlain(user, password)" :disabled="!user || !password" class="five columns offset-by-one">
+-                                    <span>{{ $t('login') }}</span>
+-                                    <span>
+-                                        <i class="fas fa-spinner fa-spin" v-show="loginSuccess === undefined && loginTryUser === user"/>
+-                                        <i style="color: red" class="fas fa-times" v-show="loginSuccess == false && loginTryUser === user"/>
+-                                        <i style="color: green" class="fas fa-check" v-show="loginSuccess == true && loginTryUser === user"/>
+-                                    </span>
+-                                </button>
+-                            </div>
+-                        </form>
+-                    </div>
+-                </div>
+-                <div v-show="allUsersList.length == 0">
+-                    <form autocomplete="on" onsubmit="event.preventDefault()">
+-                        <div class="srow">
+-                            <label for="inputUser2" class="one column"><span class="desktop-right">{{ $t('username') }}</span></label>
+-                            <input type="text" name="username" v-model="user" id="inputUser2" class="four columns" autocomplete="username"/>
+-                        </div>
+-                        <div class="srow">
+-                            <label for="inputPassword2" class="one column"><span class="desktop-right">{{ $t('password') }}</span></label>
+-                            <input type="password" v-model="password" id="inputPassword2" class="four columns" autocomplete="current-password"/>
+-                        </div>
+-                        <div class="srow">
+-                            <div class="four columns offset-by-one">
+-                                <input type="checkbox" checked v-model="remember" id="inputRemember2"/>
+-                                <label for="inputRemember2"><span>{{ $t('rememberThisUserAndMakeItAvailableForOfflineUse') }}</span></label>
+-                                <br/>
+-                                <span class="fa fa-info-circle"/> <span>{{ $t('doNotCheckForAOnetimeLoginOnForeign') }}</span>
+-                            </div>
+-                        </div>
+-                    </form>
+-                    <div class="srow">
+-                        <button @click="loginPlain(user, password)" :disabled="!user || !password" class="four columns offset-by-one">{{ $t('login') }}</button>
+-                    </div>
+-                    <div class="srow">
+-                        <div class="four columns offset-by-one">
+-                            <div v-show="loginSuccess === undefined">
+-                                <span>{{ $t('loggingIn') }}</span> <i class="fas fa-spinner fa-spin"/>
+-                            </div>
+-                            <div v-show="loginSuccess === false">
+-                                <i style="color: red" class="fas fa-times"/>
+-                                <span>{{loginErrorCode | translate}}</span>
+-                            </div>
+-                            <div v-show="loginSuccess === true">
+-                                <span>{{ $t('loginSuccessful') }}</span> <i style="color: green" class="fas fa-check"/>
+-                            </div>
+-                        </div>
+-                    </div>
+-                </div>
++        <div class="srow content spaced">
++            <h2>{{ $t('login') }}</h2>
++            <p>{{ storageNotice }}</p>
++
++            <div v-if="activeUser">
++                <p><strong>{{ activeUser }}</strong> {{ $t('activeBracket') }}</p>
++                <button type="button" class="me-2" @click="signOut" :disabled="busy">{{ $t('logout') }}</button>
++                <accordion :acc-label="$t('advancedOptions')" acc-background-color="white">
++                    <button type="button" class="btn-danger" @click="deleteAccount" :disabled="busy">
++                        {{ $t('deleteOnlineUser') }}
++                    </button>
++                </accordion>
++            </div>
++
++            <form v-else @submit.prevent="signIn">
+                 <div class="srow">
+-                    <div class="twelve columns">
+-                        <span v-show="allUsersList.length === 0">{{ $t('noAccount') }}</span>
+-                        <span v-show="allUsersList.length > 0">{{ $t('addNewAccount') }}</span>
+-                        <a href="#register">{{ $t('registernow') }}</a>
+-                        <div v-show="allUsersList.length === 0">
+-                            <span>{{ $t('astericsGridIsFreeAndAllYouNeedToRegister') }}</span>
+-                        </div>
+-                    </div>
++                    <label for="onlineUsername" class="two columns">{{ $t('username') }}</label>
++                    <input id="onlineUsername" class="six columns" type="text" name="username"
++                           v-model.trim="user" autocomplete="username" autocapitalize="none" required>
+                 </div>
+                 <div class="srow">
+-                    <div class="twelve columns">
+-                        <span>{{ $t('wantToCreateAnOfflineonlyUser') }}</span>
+-                        <a href="#add">{{ $t('addOfflineUser') }}</a>
+-                    </div>
++                    <label for="onlinePassword" class="two columns">{{ $t('password') }}</label>
++                    <input id="onlinePassword" class="six columns" type="password" name="password"
++                           v-model="password" autocomplete="current-password" required>
+                 </div>
+-                <div style="margin-top: 4em">
+-                    <accordion :acc-label="$t('advancedOptions')" acc-background-color="white">
+-                        <button class="btn-danger" @click="deleteOnlineUser(activeUser)" :disabled="!activeUser || !savedOnlineUsers.includes(activeUser)">
+-                            <span class="fas fa-trash"></span>
+-                            <span>{{ $t('deleteOnlineUser') }}</span>
+-                        </button>
+-                    </accordion>
++                <div class="srow">
++                    <button class="six columns offset-by-two" type="submit" :disabled="busy || !user || !password">
++                        {{ $t('login') }}
++                    </button>
+                 </div>
+-            </div>
++                <p v-if="busy" role="status"><i class="fas fa-spinner fa-spin" :aria-label="$t('login')"></i></p>
++                <p><span>{{ $t('noAccount') }}</span> <a href="#register">{{ $t('registernow') }}</a></p>
++            </form>
++
++            <p v-if="error" role="alert">{{ error }}</p>
+         </div>
+-        <div class="bottom-spacer"></div>
+     </div>
+ </template>
+ 
+ <script>
+-    import {i18nService} from "../../js/service/i18nService";
+-    import {loginService} from './../../js/service/loginService.js';
+-    import {databaseService} from "../../js/service/data/databaseService";
+-    import {localStorageService} from "../../js/service/data/localStorageService";
+-    import {Router} from "../../js/router";
+-    import HeaderIcon from '../../vue-components/components/headerIcon.vue'
+-    import {modelUtil} from "../../js/util/modelUtil";
+-    import $ from '../../js/externals/jquery';
+-    import { constants } from '../../js/util/constants';
+-    import Accordion from '../components/accordion.vue';
+-    import { MainVue } from '../../js/vue/mainVue';
++import HeaderIcon from '../components/headerIcon.vue';
++import Accordion from '../components/accordion.vue';
++import { i18nService } from '../../js/service/i18nService';
++import { loginService } from '../../js/service/loginService';
++import { Router } from '../../js/router';
+ 
+-    export default {
+-        components: { Accordion, HeaderIcon},
+-        props: [],
+-        data() {
+-            return {
+-                user: null,
+-                password: null,
+-                remember: true,
+-                loginTryUser: null,
+-                loginSuccess: null,
+-                loginErrorCode: null,
+-                savedUsers: [],
+-                savedOnlineUsers: [],
+-                savedLocalUsers: [],
+-                allUsersList: [],
+-                activeUser: null
+-            }
+-        },
+-        methods: {
+-            toMain() {
++export default {
++    components: { HeaderIcon, Accordion },
++    data() {
++        return {
++            activeUser: loginService.getLoggedInUsername(),
++            user: '',
++            password: '',
++            busy: false,
++            error: ''
++        };
++    },
++    computed: {
++        storageNotice() {
++            return i18nService.isCurrentAppLangDE()
++                ? 'Melde dich mit einem Konto auf diesem Server an.'
++                : 'Sign in with an account on this server.';
++        }
++    },
++    methods: {
++        async signIn() {
++            if (this.busy || !this.user || !this.password) return;
++            this.busy = true;
++            this.error = '';
++            try {
++                await loginService.loginPlainPassword(this.user, this.password);
+                 Router.toMain();
+-            },
+-            loginPlain(user, password) {
+-                let thiz = this;
+-                if (this.savedUsers.includes(user)) {
+-                    thiz.loginStored(user);
+-                    return;
+-                }
+-                if (!user || !password) {
+-                    return;
+-                }
+-                thiz.loginTryUser = user;
+-                thiz.loginSuccess = undefined;
+-                thiz.loginErrorCode = '';
+-                loginService.loginPlainPassword(user, password, this.remember).then(() => {
+-                    thiz.loginSuccess = true;
+-                    Router.toMain();
+-                }).catch((reason) => {
+-                    thiz.loginSuccess = false;
+-                    thiz.loginErrorCode = reason;
+-                });
+-            },
+-            loginStored(user) {
+-                let thiz = this;
+-                if (!user || (!thiz.savedUsers.includes(user) && loginService.getLoggedInUsername() !== user)) {
+-                    return;
+-                }
+-                thiz.loginSuccess = undefined;
+-                thiz.loginTryUser = user;
+-                thiz.loginErrorCode = '';
+-                loginService.loginStoredUser(user).then(() => {
+-                    thiz.loginSuccess = true;
+-                }).catch(reason => {
+-                    thiz.loginSuccess = false;
+-                    thiz.loginErrorCode = reason;
+-                });
+-            },
+-            removeStoredUser(user) {
+-                let localSettings = localStorageService.getUserSettings(user);
+-                if (!(this.savedOnlineUsers.includes(user) || this.savedLocalUsers.includes(user))) {
+-                    loginService.logout();
+-                } else {
+-                    let messageKey = this.savedOnlineUsers.includes(user) ? 'CONFIRM_REMOVE_USER' : 'CONFIRM_REMOVE_USER_LOCAL';
+-                    if (!confirm(i18nService.t(messageKey, user))) {
+-                        return;
+-                    }
+-                    localStorageService.removeLocalUser(user);
+-                    if (loginService.getLoggedInUsername() === user) {
+-                        loginService.logout();
+-                    }
+-                    databaseService.deleteDatabase(user);
+-                }
+-                this.updateUserLists();
+-                $(document).trigger(constants.EVENT_USER_DELETED, [user, localSettings]);
+-            },
+-            async deleteOnlineUser(user) {
+-                let givenPassword = prompt(i18nService.t('CONFIRM_DELETE_USER_ONLINE', user));
+-                if (givenPassword === null) {
+-                    return;
+-                }
+-                let deleteStatus = await loginService.deleteOnlineUser(user, givenPassword);
+-                if (deleteStatus === loginService.DELETE_SUCCESS) {
+-                    let localSettings = localStorageService.getUserSettings(user);
+-                    localStorageService.removeLocalUser(user);
+-                    databaseService.deleteDatabase(user);
+-                    loginService.logout();
+-                    this.activeUser = null;
+-                    this.updateUserLists();
+-                    $(document).trigger(constants.EVENT_USER_DELETED, [user, localSettings]);
+-                    MainVue.setTooltip(i18nService.t('successRemovedOnlineUser', user), {
+-                        msgType: "success"
+-                    });
+-                } else if (deleteStatus === loginService.DELETE_FAILED_WRONG_PASSWORD) {
+-                    MainVue.setTooltip(i18nService.t('errorRemovingOnlineUserWrongPass', user), {
+-                        msgType: "warn"
+-                    });
+-                } else {
+-                    MainVue.setTooltip(i18nService.t('errorRemovingOnlineUser', user), {
+-                        msgType: "warn"
+-                    });
+-                }
+-            },
+-            updateUserLists() {
+-                this.allUsersList = localStorageService.getSavedUsers(this.activeUser);
+-                this.savedUsers = localStorageService.getSavedUsers(this.activeUser);
+-                this.savedOnlineUsers = localStorageService.getSavedOnlineUsers();
+-                this.savedLocalUsers = localStorageService.getSavedLocalUsers();
+-            },
+-            hasValidMajorModelVersion(user) {
+-                return modelUtil.hasValidMajorModelVersion(user);
++            } catch (reason) {
++                this.error = reason ? i18nService.t(reason) : i18nService.t('ERROR_CODE_NETWORK_ERROR');
++            } finally {
++                this.password = '';
++                this.busy = false;
+             }
+         },
+-        mounted() {
+-            let currentlyLoggedInUser = loginService.getLoggedInUsername();
+-            this.activeUser = localStorageService.getAutologinUser() || currentlyLoggedInUser;
+-            this.savedUsers = localStorageService.getSavedUsers(this.activeUser);
+-            this.allUsersList = localStorageService.getSavedUsers(this.activeUser);
+-            this.savedOnlineUsers = localStorageService.getSavedOnlineUsers();
+-            this.savedLocalUsers = localStorageService.getSavedLocalUsers();
+-            if (currentlyLoggedInUser && !this.allUsersList.includes(currentlyLoggedInUser)) {
+-                this.allUsersList.unshift(currentlyLoggedInUser);
++        async signOut() {
++            this.busy = true;
++            try {
++                await loginService.logout();
++                this.activeUser = null;
++                this.error = '';
++            } finally {
++                this.busy = false;
+             }
+-            this.user = this.allUsersList && this.allUsersList.length > 0 ? null : localStorageService.getLastActiveUser();
+-            if (this.user) {
+-                document.getElementById('inputPassword2').focus();
++        },
++        async deleteAccount() {
++            const user = this.activeUser;
++            const password = prompt(i18nService.t('CONFIRM_DELETE_USER_ONLINE', user));
++            if (password === null) return;
++            this.busy = true;
++            this.error = '';
++            try {
++                const result = await loginService.deleteOnlineUser(user, password);
++                if (result === loginService.DELETE_SUCCESS) {
++                    await this.signOut();
++                    return;
++                }
++                const key = result === loginService.DELETE_FAILED_WRONG_PASSWORD
++                    ? 'errorRemovingOnlineUserWrongPass'
++                    : 'errorRemovingOnlineUser';
++                this.error = i18nService.t(key, user);
++            } finally {
++                this.busy = false;
+             }
+         }
+     }
++};
+ </script>
+-
+-<style scoped>
+-    .content {
+-        display: flex;
+-        flex-direction: column;
+-        flex: 1 0 auto;
+-    }
+-    .srow {
+-        margin-bottom: 1.0em;
+-    }
+-    .saved-user {
+-        outline: 1px solid lightgray;
+-        padding: 1.0em;
+-    }
+-    .loggedIn .fa-user {
+-        color: black;
+-    }
+-    .fa-user {
+-        color: gray;
+-    }
+-    .fa-info-circle {
+-        color: blue;
+-        margin-left: 3px;
+-    }
+-</style>
+\ No newline at end of file
+diff --git a/src/vue-components/views/registerView.vue b/src/vue-components/views/registerView.vue
+index 450b962..040b048 100644
+--- a/src/vue-components/views/registerView.vue
++++ b/src/vue-components/views/registerView.vue
+@@ -39,36 +39,12 @@
+                     <b>{{ $t('importantInformation') }}</b>
+                     <ul style="list-style-type: none; margin-bottom: 0">
+                         <li v-html="$t('yourPasswordWillBeUsedInOrderToEncrypt')"></li>
+-                        <li v-html="$t('usersWillBeDeletedAfterNotLoggingInFor365Days')"></li>
+                     </ul>
+                 </div>
+             </div>
+-            <div class="srow more-space">
+-                <div class="six columns offset-by-two" v-show="!!password && password2 !== null && password === password2">
+-                    <input type="checkbox" id="checkPrivacy" v-model="privacyConsent"/>
+-                    <label for="checkPrivacy">
+-                        <i18n path="iAcceptPrivacyPolicy" tag="span">
+-                            <template v-slot:link>
+-                                <a href="app/privacy_en.html?back=register">{{ $t('privacyPolicy') }}</a>
+-                            </template>
+-                            <template v-slot:linkDe>
+-                                <a href="app/privacy_de.html?back=register">{{ $t('privacyPolicy') }}</a>
+-                            </template>
+-                        </i18n>
+-                    </label>
+-                    <br/>
+-                    <span class="fa fa-info-circle"/>
+-                    <span>
+-                        <i18n path="theOnlyPersonalDataSavedIs" tag="span">
+-                            <template v-slot:link>
+-                                <a href="mailto:office@asterics-foundation.org">office@asterics-foundation.org</a>
+-                            </template>
+-                        </i18n>
+-                    </span>
+-                </div>
+-            </div>
++            <p class="six columns offset-by-two">{{ storageNotice }}</p>
+             <div class="srow">
+-                <button @click="register" :disabled="!user || !password || !password2 || password !== password2 || !usernameValid || !privacyConsent" class="six columns offset-by-two">{{ $t('register') }}</button>
++                <button @click="register" :disabled="!user || !password || !password2 || password !== password2 || !usernameValid || registerSuccess === undefined" class="six columns offset-by-two">{{ $t('register') }}</button>
+             </div>
+             <div class="srow">
+                 <div class="six columns offset-by-two">
+@@ -76,12 +52,6 @@
+                     <a href="#login">{{ $t('toLogin') }}</a>
+                 </div>
+             </div>
+-            <div class="srow">
+-                <div class="six columns offset-by-two">
+-                    <span>{{ $t('wantToCreateAnOfflineonlyUser') }}</span>
+-                    <a href="#add">{{ $t('addOfflineUser') }}</a>
+-                </div>
+-            </div>
+             <div class="srow">
+                 <div class="six columns offset-by-two">
+                     <div v-show="registerSuccess === undefined">
+@@ -98,7 +68,6 @@
+                     </div>
+                 </div>
+             </div>
+-            <comparison-component></comparison-component>
+         </div>
+         <div class="bottom-spacer"></div>
+     </div>
+@@ -109,12 +78,18 @@
+     import {loginService} from './../../js/service/loginService.js';
+     import {Router} from "../../js/router";
+     import {constants} from "../../js/util/constants";
+-    import ComparisonComponent from "./../components/comparisonComponent.vue";
+     import HeaderIcon from '../../vue-components/components/headerIcon.vue'
+     import {util} from "../../js/util/util.js";
+ 
+     export default {
+-        components: {ComparisonComponent, HeaderIcon},
++        components: {HeaderIcon},
++        computed: {
++            storageNotice() {
++                return i18nService.isCurrentAppLangDE()
++                    ? 'Dein Konto und deine verschlüsselten Raster werden auf diesem Server gespeichert.'
++                    : 'Your account and encrypted grids are stored on this server.';
++            }
++        },
+         props: [],
+         data() {
+             return {
+@@ -123,7 +98,6 @@
+                 usernameValidationCode: null,
+                 password: null,
+                 password2: null,
+-                privacyConsent: false,
+                 registerSuccess: null,
+                 creationTime: new Date().getTime(),
+                 spamTime: 10000,
+@@ -150,7 +124,7 @@
+                 }).catch(reason => {
+                     thiz.registerSuccess = false;
+                     log.warn(reason);
+-                    if(reason.validationErrors) {
++                    if (reason?.validationErrors) {
+                         thiz.validationErrors = [];
+                         Object.keys(reason.validationErrors).forEach(key => {
+                             thiz.validationErrors = thiz.validationErrors.concat(reason.validationErrors[key]);

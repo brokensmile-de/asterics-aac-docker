@@ -1,0 +1,96 @@
+x-couchdb-environment: &couchdb-environment
+  COUCHDB_USER: ${COUCHDB_USER:-asterics-admin}
+  COUCHDB_PASSWORD: ${COUCHDB_PASSWORD:?Set COUCHDB_PASSWORD in .env}
+
+services:
+  asterics:
+    build:
+      context: .
+      target: web
+    restart: unless-stopped
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        release="$$(cat /usr/share/asterics-release)"
+        if [ ! -d "/site/$$release" ]; then
+          staging="$$(mktemp -d /site/.staging.XXXXXX)"
+          trap 'rm -rf -- "$$staging"' EXIT
+          chmod 755 "$$staging"
+          cp -a /srv/. "$$staging/"
+          mv -T "$$staging" "/site/$$release"
+          trap - EXIT
+        fi
+        link="/site/.current.$$$$"
+        ln -s "$$release" "$$link"
+        mv -Tf "$$link" /site/current
+        exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+    volumes:
+      - ./aac:/site
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on:
+      auth:
+        condition: service_healthy
+    networks:
+      - traefik
+      - application
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: "traefik_traefik-network"
+      traefik.http.routers.uk-cw-wwrl-de-tls.rule: "Host(`uk.cw-wwrl.de`)"
+      traefik.http.routers.uk-cw-wwrl-de-tls.entrypoints: "websecure"
+      traefik.http.routers.uk-cw-wwrl-de-tls.tls: "true"
+      traefik.http.routers.uk-cw-wwrl-de-tls.tls.certresolver: "myresolver"
+      traefik.http.routers.uk-cw-wwrl-de-tls.service: "uk-cw-wwrl-de-tls"
+      traefik.http.services.uk-cw-wwrl-de-tls.loadbalancer.server.port: "80"
+
+  auth:
+    build:
+      context: .
+      target: auth
+    restart: unless-stopped
+    depends_on:
+      couchdb:
+        condition: service_healthy
+    environment:
+      <<: *couchdb-environment
+      APP_ORIGIN: "https://uk.cw-wwrl.de"
+    volumes:
+      - ./auth.cjs:/app/auth.cjs:ro
+    networks:
+      - application
+      - database
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/ready').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  couchdb:
+    build:
+      context: .
+      target: database
+    restart: unless-stopped
+    environment: *couchdb-environment
+    volumes:
+      - type: bind
+        source: ./couchdb-data
+        target: /opt/couchdb/data
+    networks:
+      - database
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS --user \"$$COUCHDB_USER:$$COUCHDB_PASSWORD\" http://127.0.0.1:5984/_up >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+networks:
+  traefik:
+    name: traefik_traefik-network
+    external: true
+  application:
+    internal: true
+  database:
+    internal: true

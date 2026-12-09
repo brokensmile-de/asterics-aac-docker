@@ -1,0 +1,6 @@
+*
+!Dockerfile
+!Caddyfile
+!auth.cjs
+!couchdb.ini
+!upstream.patch
